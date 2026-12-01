@@ -2,157 +2,103 @@ import AppKit
 import NotchKit
 import SwiftUI
 
-/// Adjusts how large the notch bar and the panel are drawn.
-///
-/// The changes take effect while the sliders move: the notch is right there on the
-/// same screen, so a preview inside this window would be a worse view of the result
-/// than the result itself.
 struct NotchSettingsView: View {
   @ObservedObject var store: NotchAppearanceStore
   @ObservedObject var settings: AppSettingsStore
 
   private let limits = NotchAppearance.limits
-  /// Whether any screen actually has a notch right now. On a Mac without one these
-  /// settings silently do nothing, and saying so beats letting the sliders feel
-  /// broken. Kept fresh across display changes — docking, lids, hot-plugs.
   @State private var hasNotch = NSScreen.withNotch != nil
 
   var body: some View {
     Form {
-      // Shown only to Macs with no cutout of their own — the one audience these
-      // controls are for. A notched Mac never sees them.
-      if !hasNotch {
-        Section(L("仮想ノッチ", "Virtual notch")) {
-          Toggle(
-            L("ノッチが無い画面に仮想ノッチを表示", "Show a virtual notch on screens without one"),
-            isOn: $settings.isVirtualNotchEnabled
-          )
-
-          if settings.isVirtualNotchEnabled {
-            Text(
-              L(
-                "この Mac にはノッチが無いため、画面上端の中央に細いバーを常駐させます。"
-                  + "ポインタを載せると縮小ノッチ、クリックで展開します。",
-                "This Mac has no notch, so a thin bar rests at the top-centre of the "
-                  + "screen. It grows to a compact notch while the pointer is on it, and "
-                  + "expands on click."
-              )
-            )
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-
-            Field(
-              title: L("待機時の高さ", "Resting height"),
-              value: binding(\.restingHeight),
-              range: limits.restingHeight
-            )
-          } else {
-            Text(
-              L(
-                "オフのままだと、この Mac にノッチは作られません。機器の操作は「一般」タブと"
-                  + "メニューバーのアイコンから行えます。",
-                "Left off, no notch is made on this Mac. The device can be controlled from "
-                  + "the “General” tab and the menu bar icon."
-              )
-            )
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-          }
-        }
-      }
-
-      Section(L("ノッチ", "Notch")) {
+      Section {
         Toggle(L("ノッチに表示", "Show in the notch"), isOn: $settings.isNotchEnabled)
-        Text(
-          L(
-            "オフにするとノッチのパネルは表示されません。機器の操作は「一般」から行えます。",
-            "When off, the notch panel is hidden. The device can still be controlled from “General”."
-          )
-        )
-          .font(.system(size: 11))
-          .foregroundStyle(.secondary)
 
-        Picker(L("表示の仕方", "Display style"), selection: $settings.notchDisplayMode) {
-          Text(L("常に表示", "Always shown")).tag(NotchDisplayMode.always)
+        Picker(L("表示方法", "Display style"), selection: $settings.notchDisplayMode) {
+          Text(L("常に表示", "Always show")).tag(NotchDisplayMode.always)
           Text(L("ホバーで表示", "Show on hover")).tag(NotchDisplayMode.onHover)
         }
-        Text(
-          L(
-            "「ホバーで表示」では普段は何もないノッチのままです。機器の接続時に約5秒だけ表示され、"
-              + "ノッチにポインタを載せると縮小表示、クリックで展開します。",
-            "With “Show on hover” the notch normally stays bare. The bar shows for about "
-              + "5 seconds when a device connects, appears while the pointer is on the "
-              + "notch, and expands on click."
-          )
-        )
-          .font(.system(size: 11))
-          .foregroundStyle(.secondary)
+        .pickerStyle(.menu)
+        .help(hoverHelp)
 
-        Toggle(L("全画面表示中は隠す", "Hide during full screen"), isOn: $settings.hidesNotchInFullScreen)
-        Text(
+        Toggle(
+          L("全画面表示中は隠す", "Hide in full screen"),
+          isOn: $settings.hidesNotchInFullScreen
+        )
+        .help(
           L(
-            "ノッチのある画面がアプリの全画面表示になっている間(メニューバーが隠れている間)は、"
-              + "ノッチも一緒に隠れます。",
-            "While an app is full screen on the notch screen (while the menu bar is hidden), "
-              + "the notch hides with it."
+            "ノッチのある画面でメニューバーが隠れると、ノッチも隠れます。",
+            "Hides the notch when full screen hides the menu bar on its display."
           )
         )
-          .font(.system(size: 11))
-          .foregroundStyle(.secondary)
+      } header: {
+        Text(L("表示", "Visibility"))
+      } footer: {
+        if !settings.isNotchEnabled {
+          Text(L("機器は「ヘッドホン」から引き続き操作できます。", "You can still control your headphones in Headphones."))
+        } else if settings.notchDisplayMode == .onHover {
+          Text(hoverHelp)
+        }
       }
 
-      Section(L("閉じているとき", "When closed")) {
-        Field(
+      if !hasNotch {
+        virtualNotchSection
+      }
+
+      Section {
+        NotchGeometrySlider(
           title: L("左の張り出し", "Left extension"),
           value: binding(\.leadingExtension),
           range: limits.sideExtension
         )
-        Field(
+        NotchGeometrySlider(
           title: L("右の張り出し", "Right extension"),
           value: binding(\.trailingExtension),
           range: limits.sideExtension
         )
-        Field(
+        NotchGeometrySlider(
           title: L("高さの追加", "Extra height"),
           value: binding(\.closedHeightIncrease),
           range: limits.closedHeightIncrease
         )
-        Field(
-          title: L("下の角", "Bottom corners"),
+        NotchGeometrySlider(
+          title: L("下の角の半径", "Bottom corner radius"),
           value: binding(\.closedBottomCornerRadius),
           range: limits.cornerRadius
         )
+      } header: {
+        Text(L("閉じているとき", "Closed notch"))
+      } footer: {
+        Text(L("サイズはポイント単位で、調整はすぐに反映されます。", "Sizes are in points. Changes apply as you adjust them."))
       }
 
-      Section(L("展開したとき", "When expanded")) {
-        Field(title: L("幅", "Width"), value: binding(\.expandedWidth), range: limits.expandedWidth)
-        Field(
-          title: L("高さ", "Height"),
-          value: binding(\.expandedHeight),
-          range: limits.expandedHeight
+      Section(L("展開したとき", "Expanded notch")) {
+        NotchGeometrySlider(
+          title: L("幅", "Width"), value: binding(\.expandedWidth), range: limits.expandedWidth
         )
-        Field(
-          title: L("下の角", "Bottom corners"),
+        NotchGeometrySlider(
+          title: L("高さ", "Height"), value: binding(\.expandedHeight), range: limits.expandedHeight
+        )
+        NotchGeometrySlider(
+          title: L("下の角の半径", "Bottom corner radius"),
           value: binding(\.expandedBottomCornerRadius),
           range: limits.cornerRadius
         )
       }
 
-      Section(L("共通", "Common")) {
-        Field(
-          title: L("上の角", "Top corners"),
+      Section(L("共通", "Shared geometry")) {
+        NotchGeometrySlider(
+          title: L("上の角の半径", "Top corner radius"),
           value: binding(\.topCornerRadius),
           range: limits.cornerRadius
         )
-      }
-
-      Section {
         HStack {
           Spacer()
-          Button(L("既定へ戻す", "Reset to Defaults")) { store.reset() }
+          Button(L("サイズを既定値に戻す", "Reset geometry to defaults")) { store.reset() }
         }
       }
     }
+    .toggleStyle(.switch)
     .formStyle(.grouped)
     .onReceive(
       NotificationCenter.default.publisher(
@@ -163,6 +109,48 @@ struct NotchSettingsView: View {
     }
   }
 
+  private var virtualNotchSection: some View {
+    Section {
+      Toggle(
+        L("仮想ノッチを表示", "Show a virtual notch"),
+        isOn: $settings.isVirtualNotchEnabled
+      )
+
+      if settings.isVirtualNotchEnabled {
+        NotchGeometrySlider(
+          title: L("待機時の高さ", "Resting height"),
+          value: binding(\.restingHeight),
+          range: limits.restingHeight
+        )
+      }
+    } header: {
+      Text(L("仮想ノッチ", "Virtual notch"))
+    } footer: {
+      if settings.isVirtualNotchEnabled {
+        Text(
+          L(
+            "画面上端中央のバーにポインタを載せると、ノッチが表示されます。クリックすると展開します。",
+            "Point to the bar at the top of the screen to show the notch. Click to expand it."
+          )
+        )
+      } else {
+        Text(
+          L(
+            "ノッチのない画面の上端にバーを表示できます。",
+            "Shows a bar at the top of a display without a built-in notch."
+          )
+        )
+      }
+    }
+  }
+
+  private var hoverHelp: String {
+    L(
+      "ノッチにポインタを載せると表示し、クリックすると展開します。機器の接続時にも約5秒間表示します。",
+      "Point to the notch to show it, or click to expand it. It also appears for about 5 seconds when a device connects."
+    )
+  }
+
   private func binding(_ path: WritableKeyPath<NotchAppearance, CGFloat>) -> Binding<Double> {
     Binding(
       get: { Double(store.appearance[keyPath: path]) },
@@ -171,20 +159,30 @@ struct NotchSettingsView: View {
   }
 }
 
-private struct Field: View {
+private struct NotchGeometrySlider: View {
   let title: String
   @Binding var value: Double
   let range: ClosedRange<CGFloat>
+  @ScaledMetric(relativeTo: .body) private var valueWidth = 36.0
 
   var body: some View {
     LabeledContent(title) {
-      HStack(spacing: 10) {
-        Slider(value: $value, in: Double(range.lowerBound)...Double(range.upperBound))
-        Text("\(Int(value.rounded()))")
-          .font(.system(size: 11).monospacedDigit())
+      HStack(spacing: 12) {
+        Slider(value: $value, in: Double(range.lowerBound)...Double(range.upperBound)) {
+          Text(title)
+        }
+        .labelsHidden()
+        .accessibilityValue(L("\(roundedValue)ポイント", "\(roundedValue) points"))
+
+        Text(roundedValue, format: .number)
+          .monospacedDigit()
           .foregroundStyle(.secondary)
-          .frame(width: 34, alignment: .trailing)
+          .frame(minWidth: valueWidth, alignment: .trailing)
+          .accessibilityHidden(true)
       }
+      .frame(maxWidth: 260)
     }
   }
+
+  private var roundedValue: Int { Int(value.rounded()) }
 }

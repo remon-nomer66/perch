@@ -229,6 +229,10 @@ final class RFCOMMChannelHost: NSObject, @unchecked Sendable {
       writeQueue.async {
         let channel = unchecked.value
         let limit = Int(channel.getMTU())
+        guard channel.isOpen(), limit > 0 else {
+          continuation.resume(throwing: ChannelFailure.closed)
+          return
+        }
         // Splitting a frame across writes would let an acknowledgement land in the
         // middle of it, so an oversized frame is refused rather than fragmented.
         guard data.count <= limit, data.count <= Int(UInt16.max) else {

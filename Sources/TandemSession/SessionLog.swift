@@ -44,6 +44,19 @@ enum SessionLog {
     log.error("a write overran its bound; rebuilding the session")
   }
 
+  static func writeFailed(_ failure: ChannelFailure) {
+    log.error("channel write failed: \(String(describing: failure), privacy: .public); rebuilding the session")
+  }
+
+  static func readFinished(_ readings: DeviceReadings) {
+    log.debug(
+      """
+      Feature poll: EQ \(readings.equalizer != nil), NC \(readings.noiseControl != nil), \
+      listening \(readings.listeningMode != nil), speech \(readings.speakToChat != nil)
+      """
+    )
+  }
+
   // MARK: - Names
 
   static func name(of event: SessionEvent) -> String {

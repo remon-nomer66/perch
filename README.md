@@ -34,7 +34,10 @@ WF-1000XM6 / WH-1000XM6 で動作確認済みです。それ以外の機種で�
 
 ## インストール
 
-現時点ではソースからのビルドが必要です(macOS 14 以降)。
+Apple Silicon搭載のMacで、macOS 14以降に対応しています。
+[最新版のリリース](https://github.com/remon-nomer66/perch/releases/latest)から `Perch-<バージョン>.dmg` をダウンロードし、開いたウインドウの `Perch.app` を「アプリケーション」にドラッグしてください。ZIP版は展開すると同じ `Perch.app` が入っています。
+
+ソースからビルドする場合は、次の手順で起動できます。
 
 ```sh
 git clone https://github.com/remon-nomer66/perch.git

@@ -17,6 +17,7 @@ actor LinkDouble: TandemChannel {
   private var script: [[UInt8]: [UInt8]]
   private var payloads: [[UInt8]] = []
   private var stallsWrites = false
+  private var writeFailure: ChannelFailure?
   private var stallsAcknowledgements = false
   private(set) var isClosed = false
 
@@ -26,6 +27,7 @@ actor LinkDouble: TandemChannel {
   }
 
   func write(_ data: Data) async throws {
+    if let writeFailure { throw writeFailure }
     let frames = (try? decoder.append(data)) ?? []
     let isAcknowledgement = frames.contains { $0.dataType == TandemFrame.ackDataType }
     if stallsWrites || (isAcknowledgement && stallsAcknowledgements) {
@@ -54,6 +56,7 @@ actor LinkDouble: TandemChannel {
   }
 
   func stallWrites() { stallsWrites = true }
+  func failWrites(with failure: ChannelFailure) { writeFailure = failure }
   func stallAcknowledgements() { stallsAcknowledgements = true }
   func answer(_ prefix: [UInt8], with reply: [UInt8]?) { script[prefix] = reply }
 

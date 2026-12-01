@@ -22,6 +22,8 @@ public enum SessionFault: Equatable, Sendable {
   /// A write did not reach the channel within its bound: the remote stopped granting
   /// flow control, and every later write would queue behind the stalled one.
   case writeStalled
+  /// The channel stopped accepting writes before a disconnect was reported.
+  case channelWriteFailed
 }
 
 public enum SessionEvent: Equatable, Sendable {

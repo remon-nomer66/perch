@@ -36,7 +36,12 @@ build_dir="$project_dir/.build/$configuration"
 app_dir="$project_dir/.build/Perch.app"
 identity=${PERCH_SIGN_IDENTITY:-}
 
-swift build --package-path "$project_dir" -c "$configuration" --product Perch
+# AppKit selects its native appearance using the SDK recorded in the executable.
+# SwiftPM can otherwise stamp the deployment minimum into both Mach-O fields.
+minimum_os=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$project_dir/Support/Info.plist")
+sdk_version=$(xcrun --sdk macosx --show-sdk-version)
+swift build --package-path "$project_dir" -c "$configuration" --product Perch \
+    -Xlinker -platform_version -Xlinker macos -Xlinker "$minimum_os" -Xlinker "$sdk_version"
 
 rm -rf "$app_dir"
 mkdir -p "$app_dir/Contents/MacOS"
