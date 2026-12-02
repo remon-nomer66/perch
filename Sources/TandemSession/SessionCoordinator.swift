@@ -554,6 +554,7 @@ public actor SessionCoordinator {
       settingRevisions.settingsChanged(since: started),
       from: latestReadings
     )
+    SessionLog.readFinished(latestReadings)
     // A cycle that reached here survived every request it made, which is the proof of
     // a working session the policy waits for before restoring a spent budget.
     if state.failureCount > 0 { await handle(.sessionProvedStable) }
@@ -1068,16 +1069,19 @@ public actor SessionCoordinator {
     writeChain = chain
     let admittedEpoch = epoch
     Task {
-      guard case .failure(.writeTimedOut) = await outcome.value else { return }
-      await self.writeStalled(in: admittedEpoch)
+      guard case .failure(let failure) = await outcome.value, epoch == admittedEpoch else { return }
+      switch failure {
+      case .writeTimedOut:
+        SessionLog.writeStalled()
+        await handle(.sessionFault(.writeStalled))
+      case .closed:
+        SessionLog.writeFailed(failure)
+        await handle(.sessionFault(.channelWriteFailed))
+      default:
+        break
+      }
     }
     return outcome
-  }
-
-  private func writeStalled(in admittedEpoch: SessionEpoch) async {
-    guard admittedEpoch == epoch else { return }
-    SessionLog.writeStalled()
-    await handle(.sessionFault(.writeStalled))
   }
 
   /// Internal so serialization can be exercised without a real device.
@@ -1112,7 +1116,7 @@ public actor SessionCoordinator {
       let written = enqueueWrite(frame.encoded(), on: channel)
       Task {
         guard case .failure(let failure) = await written.value else { return }
-        await self.finish(turn.id, with: .channel(failure))
+        await self.finish(turn.id, with: failure)
       }
     }
     try checkEpoch(admittedEpoch)
@@ -1193,11 +1197,17 @@ public actor SessionCoordinator {
     await handle(.sessionFault(.responseTimedOut))
   }
 
-  private func finish(_ id: OperationID, with failure: SessionRequestFailure) async {
+  private func finish(_ id: OperationID, with failure: ChannelFailure) async {
     guard let request = inFlight, request.lifecycle.id == id else { return }
     inFlight = nil
     endSendTurn(request.turn)
-    request.continuation.resume(throwing: failure)
+    request.continuation.resume(throwing: SessionRequestFailure.channel(failure))
+    // A rejected required exchange (including the battery poll) needs a fresh link.
+    // Optional reads and individual setting writes can fail on a working channel.
+    if case .writeRejected = failure, request.faultsOnTimeout, request.epoch == epoch {
+      SessionLog.writeFailed(failure)
+      await handle(.sessionFault(.channelWriteFailed))
+    }
   }
 
   private struct PendingRequest {

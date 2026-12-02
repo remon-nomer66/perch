@@ -248,8 +248,8 @@ private struct NoiseControlPage: View {
       } else {
         Text(
           L(
-            "この機器はノイズコントロールを申告していません",
-            "This device does not declare noise control"
+            "ノイズコントロールの状態を取得できていません",
+            "Noise control information is unavailable"
           )
         )
           .font(.system(size: 10))
@@ -416,7 +416,7 @@ private struct EqualizerPage: View {
         }
       } else {
         Text(
-          L("この機器はイコライザーを申告していません", "This device does not declare an equalizer")
+          L("イコライザーの状態を取得できていません", "Equalizer information is unavailable")
         )
           .font(.system(size: 10))
           .foregroundStyle(.white.opacity(0.4))
@@ -531,8 +531,8 @@ private struct ListeningModePage: View {
       } else {
         Text(
           L(
-            "この機器はリスニングモードを申告していません",
-            "This device does not declare listening modes"
+            "リスニングモードの状態を取得できていません",
+            "Listening mode information is unavailable"
           )
         )
           .font(.system(size: 10))
@@ -753,8 +753,8 @@ private struct SpeakToChatPage: View {
       } else {
         Text(
           L(
-            "この機器はスピーク・トゥ・チャットやサイドトーンを申告していません",
-            "This device declares neither Speak-to-Chat nor sidetone"
+            "スピーク・トゥ・チャットとサイドトーンの状態を取得できていません",
+            "Speak-to-Chat and sidetone information is unavailable"
           )
         )
           .font(.system(size: 10))

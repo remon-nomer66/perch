@@ -81,6 +81,28 @@ import Testing
   await coordinator.handle(.manualRelease)
 }
 
+@Test(arguments: [ChannelFailure.closed, .writeRejected(-1)])
+func pollingRecoversWhenTheChannelStopsAcceptingWrites(_ failure: ChannelFailure) async throws {
+  let opener = LinkOpener(script: [singleBatteryQuery: singleBatteryAnswer])
+  var timeouts = SessionCoordinator.Timeouts(backoffUnit: .milliseconds(20))
+  timeouts.readingIntervalOverride = .milliseconds(40)
+  let coordinator = SessionCoordinator(
+    opener: opener,
+    verifier: FixedOutcomeVerifier(outcome: try verifiedOutcome(declaring: [0x20])),
+    timeouts: timeouts
+  )
+  await coordinator.handle(.defaultOutputChanged(linkTarget))
+  #expect(await waitFor { await coordinator.readings.singleBattery == 50 })
+  let original = try #require(opener.latest)
+  await original.failWrites(with: failure)
+
+  #expect(await waitFor {
+    let snapshot = await coordinator.snapshot
+    return opener.links.count == 2 && snapshot.phase == .ready && snapshot.readings.singleBattery == 50
+  })
+  await coordinator.shutdown()
+}
+
 @Test func aSessionThatProvedItselfSurvivesRepeatedDrops() async throws {
   // The other half of the contract: a session whose first poll completed has proved
   // itself, so a later drop — a wearing change — starts the budget over. With a

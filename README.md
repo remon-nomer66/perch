@@ -6,6 +6,8 @@ Perch(パーチ)は、ノッチに小さく住みつく常駐アプリです。�
 
 ![ノッチから開いたパネルでノイズコントロールとイコライザーを操作するデモ](docs/media/notch-panel-demo.gif)
 
+[ノッチの操作を動画で見る（MP4）](docs/media/notch-panel-demo.mp4)
+
 有志による非公式ツールです(Sony とは無関係です)。
 
 ## できること
@@ -22,11 +24,15 @@ Perch(パーチ)は、ノッチに小さく住みつく常駐アプリです。�
 
 対応する機能は接続した機器が自分で申告してくるものだけを表示します。未対応の機能のページはそもそも現れません。
 
-自動切り替えルールは設定画面から登録します。接続中は選んだ設定がその場で機器に反映されるので、聴き比べながら決められます:
+## 設定画面
 
-<img src="docs/media/settings-rules.png" alt="自動切り替えルールの設定画面" width="480">
+「ヘッドホン」では、接続中の機種と電池残量を確認しながら、ノイズコントロールやイコライザーを調整できます。
 
-(動画版のデモは [docs/media/notch-panel-demo.mp4](docs/media/notch-panel-demo.mp4) にもあります)
+<img src="docs/media/settings-headphones.png" alt="WH-1000XM6の設定画面。ノイズキャンセリングと10バンドのイコライザーを表示している" width="840">
+
+サイトごとに設定を切り替えるには、サイドバーの「サイトとアプリ」で「ルールを追加」を選びます。下の例では、example.com を開いたときにノイズキャンセリングを使います。対応機器の接続中は選んだ設定をその場で試聴できます。
+
+<img src="docs/media/settings-rules.png" alt="ルール追加シートでウェブサイトにexample.com、ノイズ制御にノイズキャンセリングを指定した例" width="450">
 
 ## 対応機器
 
@@ -34,7 +40,10 @@ WF-1000XM6 / WH-1000XM6 で動作確認済みです。それ以外の機種で�
 
 ## インストール
 
-現時点ではソースからのビルドが必要です(macOS 14 以降)。
+Apple Silicon搭載のMacで、macOS 14以降に対応しています。
+[最新版のリリース](https://github.com/remon-nomer66/perch/releases/latest)から `Perch-<バージョン>.dmg` をダウンロードし、開いたウインドウの `Perch.app` を「アプリケーション」にドラッグしてください。ZIP版は展開すると同じ `Perch.app` が入っています。
+
+ソースからビルドする場合は、次の手順で起動できます。
 
 ```sh
 git clone https://github.com/remon-nomer66/perch.git

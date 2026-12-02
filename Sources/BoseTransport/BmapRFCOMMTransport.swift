@@ -34,8 +34,7 @@ import IOBluetooth
 /// record. When SDP cannot answer, discovery fails typed and the caller's retry path
 /// decides when to ask again — a guessed channel number can hit an unrelated service.
 public enum BmapServiceDiscovery {
-  /// The BMAP marker service class. A device advertising it speaks BMAP; QC35
-  /// advertises it too, so it identifies the family, never an individual device.
+  /// Service class used by Bose, also present on some other manufacturers' devices.
   public static let markerUUID = UUID(uuidString: "00000000-DECA-FADE-DECA-DEAFDECACAFF")!
   /// The standard Serial Port Profile service class the control channel lives on.
   public static let serialPortUUID = UUID(uuidString: "00001101-0000-1000-8000-00805F9B34FB")!
@@ -59,7 +58,7 @@ public enum BmapServiceDiscovery {
   /// channel, fall back to the marker record's channel rather than fail outright.
   public static func controlChannel(on device: IOBluetoothDevice) -> BluetoothRFCOMMChannelID? {
     // Must advertise BMAP at all — otherwise it is not a device we speak to.
-    guard let markerRecord = serviceRecord(on: device, for: markerUUID) else {
+    guard let markerRecord = boseMarker(on: device) else {
       return nil
     }
     if let sppRecord = serviceRecord(on: device, for: serialPortUUID),
@@ -72,7 +71,18 @@ public enum BmapServiceDiscovery {
   /// Whether `device` advertises the BMAP marker service class at all. Used to pick a
   /// connected Bose device without opening a channel.
   public static func advertisesBmap(_ device: IOBluetoothDevice) -> Bool {
-    serviceRecord(on: device, for: markerUUID) != nil
+    boseMarker(on: device) != nil
+  }
+
+  private static func boseMarker(on device: IOBluetoothDevice) -> IOBluetoothSDPServiceRecord? {
+    guard let marker = serviceRecord(on: device, for: markerUUID) else { return nil }
+    if let identity = serviceRecord(on: device, for: deviceIdUUID),
+      let vendor = unsignedAttribute(identity, vendorIdAttribute),
+      !BoseCatalog.isBoseVendor(vendor, source: unsignedAttribute(identity, vendorIdSourceAttribute))
+    {
+      return nil
+    }
+    return marker
   }
 
   /// The product id `device` announces in its Device ID record, or `nil` when it publishes

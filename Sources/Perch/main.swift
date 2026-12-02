@@ -84,7 +84,7 @@ final class AppModel: ObservableObject {
   /// drags alike; see `DeviceWriteChain`.
   private var deviceWrites: DeviceWriteChain
   /// Captured at intent time, including before a drag's debounce or auto-final.
-  private var displayedEpoch: SessionEpoch?
+  @Published private var displayedEpoch: SessionEpoch?
   private var writeGeneration: UInt64 = 0
 
   /// A timed-out operation may eventually return. Its later automation steps and
@@ -598,6 +598,9 @@ final class AppModel: ObservableObject {
   /// Whether rules can act on the device that owns the panel right now. See
   /// `PanelModel.supportsRules`.
   var supportsRules: Bool { panel.supportsRules }
+
+  /// Keeps a rule draft bound to the connection it was opened for.
+  var ruleEditorEpoch: SessionEpoch? { displayedEpoch }
 
   /// Why the rule editor is withheld, for the notice shown in its place.
   var ruleUnavailableReason: RuleEditorUnavailableNotice.Reason { panel.ruleUnavailableReason }
@@ -1503,15 +1506,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 460, height: 640),
-      styleMask: [.titled, .closable],
+      contentRect: NSRect(x: 0, y: 0, width: 840, height: 640),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
     window.title = L("設定", "Settings")
-    // The settings share the panel's face: black-based, whatever the system theme.
-    window.appearance = NSAppearance(named: .darkAqua)
-    window.contentView = NSHostingView(
+    window.toolbarStyle = .unified
+    window.contentViewController = NSHostingController(
       rootView: SettingsView(
         model: model,
         appearanceStore: appearanceStore,
@@ -1520,6 +1522,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         service: service
       )
     )
+    window.contentMinSize = NSSize(width: 700, height: 460)
+    window.setContentSize(NSSize(width: 840, height: 640))
     window.isReleasedWhenClosed = false
     // Closing the window must end the rule editor's audition: SwiftUI's onDisappear
     // fires on tab switches but not when the window itself closes, so the close is
@@ -1535,7 +1539,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.model.endPreview(using: self.service)
       }
     }
-    window.center()
+    if !window.setFrameUsingName("PerchSettingsSidebar") {
+      window.center()
+    }
+    window.setFrameAutosaveName("PerchSettingsSidebar")
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
     settingsWindow = window
