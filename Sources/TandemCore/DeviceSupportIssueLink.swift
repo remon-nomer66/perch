@@ -7,8 +7,12 @@ import Foundation
 /// 切り詰めると、申請者が送ったつもりの内容と実際に送られる内容が食い違う。収まるか
 /// 収まらないかを呼び出し側へ返し、扱いを選ばせる。
 public enum TandemIssueDestination: Equatable, Sendable {
-  /// 題名と本文を入れた状態で開ける。
+  /// 題名と全文を入れた状態で開ける。
   case prefilled(URL)
+
+  /// 全文は載らないが、縮約した本文なら載る。値は削っておらず、載せ方が違うだけである。
+  /// `capturesIncluded` が偽のときは、生の応答が大きくて省かれている。
+  case prefilledCondensed(URL, capturesIncluded: Bool)
 
   /// URLに収まらない。空のフォームを開き、本文は別の手段で渡す。
   ///
@@ -36,9 +40,12 @@ public enum TandemIssueLinkError: Error, Equatable, CustomStringConvertible, Sen
 public enum TandemIssueLink {
   /// URL全体のバイト数の上限。
   ///
-  /// 多くのHTTPサーバーが要求行を8KiBで打ち切るため、それより内側に置く。GitHubが
-  /// 公表している値ではなく、安全側に寄せた見積もりである。
-  public static let conservativeURLByteLimit = 8_000
+  /// GitHubが公表している値ではなく、実測にもとづく安全側の値である。2026-12-08に
+  /// 合成データ(`a`の繰り返し)の本文で `issues/new` を未ログインで取得したところ、
+  /// 6,000バイトは302(ログインへ転送)、7,500バイトは500、9,000バイトは414だった。
+  /// 未ログインではログイン先のURLにこのURLが丸ごと入るため、上限は見かけの半分近くまで
+  /// 下がる。上限の内側に置く。
+  public static let conservativeURLByteLimit = 6_000
 
   /// 本文を載せるクエリパラメータの既定値。
   ///
@@ -57,32 +64,41 @@ public enum TandemIssueLink {
   ) throws -> TandemIssueDestination {
     let base = try issueFormURL(repository: repository)
 
-    var query: [(String, String)] = []
-    if let template { query.append(("template", template)) }
-    if !labels.isEmpty { query.append(("labels", labels.joined(separator: ","))) }
-    query.append(("title", report.title))
-    query.append((bodyParameter, report.body))
+    var fixed: [(String, String)] = []
+    if let template { fixed.append(("template", template)) }
+    if !labels.isEmpty { fixed.append(("labels", labels.joined(separator: ","))) }
+    fixed.append(("title", report.title))
 
-    let prefilled = base + "?" + query
-      .map { "\($0.0)=\(Self.percentEncoded($0.1))" }
-      .joined(separator: "&")
-
-    if prefilled.utf8.count <= byteLimit, let url = URL(string: prefilled) {
-      return .prefilled(url)
-    }
-
-    // 本文だけを落として題名は残す。何を申請しようとしていたかが開いた画面に残る。
-    let fallbackQuery = query.filter { $0.0 != bodyParameter }
-    let form = fallbackQuery.isEmpty
-      ? base
-      : base + "?" + fallbackQuery
+    /// 本文を載せたURL。`nil` なら本文を落とした空のフォーム。題名は必ず残す。
+    func url(carrying body: String?) -> String {
+      let query = fixed + (body.map { [(bodyParameter, $0)] } ?? [])
+      return base + "?" + query
         .map { "\($0.0)=\(Self.percentEncoded($0.1))" }
         .joined(separator: "&")
+    }
 
-    guard let url = URL(string: form) else {
+    func fitting(_ text: String) -> URL? {
+      text.utf8.count <= byteLimit ? URL(string: text) : nil
+    }
+
+    // 載せられる形を、情報の多い順に試す。どれも値は削らない。
+    if let url = fitting(url(carrying: report.body)) {
+      return .prefilled(url)
+    }
+    // 生応答が無い報告では、省いた形は同じ本文になるため試さない。
+    for includingCaptures in report.captures.isEmpty ? [true] : [true, false] {
+      let body = report.compactBody(includingCaptures: includingCaptures)
+      if let url = fitting(url(carrying: body)) {
+        return .prefilledCondensed(url, capturesIncluded: includingCaptures)
+      }
+    }
+
+    // どの形でも収まらない。本文だけを落として題名は残す。何を申請しようとしていたかが
+    // 開いた画面に残る。
+    guard let form = URL(string: url(carrying: nil)) else {
       throw TandemIssueLinkError.malformedRepository(repository)
     }
-    return .bodyTooLong(form: url, body: report.body)
+    return .bodyTooLong(form: form, body: report.body)
   }
 
   // MARK: - Private
