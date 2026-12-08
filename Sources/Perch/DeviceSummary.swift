@@ -29,6 +29,9 @@ struct DeviceSummary: Equatable {
   /// controllable in status terms — while every control write is refused, and the
   /// interface must say so rather than show controls that silently do nothing.
   var acceptsWrites = true
+  /// Which check keeps a readable model read-only (`diagnosticName`, language-neutral),
+  /// so the cause is on screen instead of in an issue thread. Nil when writes are open.
+  var readOnlyReason: String?
 
   var isControllable: Bool {
     switch status {

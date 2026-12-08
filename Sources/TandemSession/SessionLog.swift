@@ -33,6 +33,23 @@ enum SessionLog {
     log.error("verification failed, \(verdict, privacy: .public): \(cause, privacy: .public)")
   }
 
+  /// Why a device was not verified and, when it stays read-only, which check kept it
+  /// so. Both are named by `diagnosticName`, which never carries the model or firmware.
+  static func verificationRejected(
+    reason: TandemDeviceVerificationFailure,
+    writeRefusal: TandemDeviceVerificationFailure?
+  ) {
+    let first = reason.diagnosticName
+    guard let writeRefusal else {
+      log.notice("verification rejected: \(first, privacy: .public); writes permitted behind the caveat")
+      return
+    }
+    let blocker = writeRefusal.diagnosticName
+    log.notice(
+      "verification rejected: \(first, privacy: .public); read-only: \(blocker, privacy: .public)"
+    )
+  }
+
   /// Which request went unanswered is what tells a declared-but-silent function apart
   /// from a session that stopped answering altogether.
   static func unanswered(_ label: String, faultsSession: Bool) {

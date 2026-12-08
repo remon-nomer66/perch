@@ -102,6 +102,60 @@ public struct TandemDeviceSupportReport: Equatable, Sendable {
     return lines.joined(separator: "\n")
   }
 
+  /// URLに載る大きさに縮めた本文。
+  ///
+  /// 全文は機能名の表と機械可読JSONで同じ内容を二度運ぶうえ、日本語はpercent-encodingで
+  /// 約9倍になるため、実機の報告はURLに収まらない。縮約形はJSONだけを持ち、機能は
+  /// `[code, version]`、生応答は `[label, request, response]` の配列にする。名前は
+  /// codeから引けるので載せず、値は削らない。受け側(tools/extract-device-report.py)が
+  /// 通常形と同じ形へ展開する。
+  ///
+  /// 生応答が大きくて収まらない場合のために、省いた形も作れる。省いたことは本文に書く。
+  public func compactBody(includingCaptures: Bool) -> String {
+    let json = compactJSON(includingCaptures: includingCaptures)
+    let fence = Self.fence(enclosing: json)
+
+    var lines = [
+      "縮約レポート(URLに収めるため、機能名と表を省いている。名前はcodeから引ける)。",
+      "Bluetoothアドレス、機器の個体識別子、マルチポイントの接続先名を含まない。",
+    ]
+    if !includingCaptures && !captures.isEmpty {
+      lines.append("生の応答はURLに収まらないため省いた。")
+    }
+    lines += ["", "\(fence)json", json, fence]
+    return lines.joined(separator: "\n")
+  }
+
+  func compactJSON(includingCaptures: Bool) -> String {
+    let payload = CompactPayload(
+      appVersion: appVersion,
+      capabilityCode: Int(fingerprint.capabilityCode),
+      capabilityIdentifierLength: fingerprint.capabilityIdentifierLength,
+      firmwareVersion: fingerprint.firmwareVersion,
+      modelName: fingerprint.modelName,
+      protocolFirstFlag: Int(fingerprint.protocolFirstFlag),
+      protocolIdentifier: Int(fingerprint.protocolIdentifier),
+      protocolSecondFlag: Int(fingerprint.protocolSecondFlag),
+      table1Functions: Self.compactFunctions(fingerprint.table1Functions),
+      table2Functions: Self.compactFunctions(fingerprint.table2Functions),
+      captures: includingCaptures && !captures.isEmpty
+        ? captures
+          .sorted { $0.label < $1.label }
+          .map { [$0.label, Self.hexCompact($0.request), Self.hexCompact($0.response)] }
+        : nil
+    )
+
+    let encoder = JSONEncoder()
+    // 整形しない。括弧と引用符はURLで3バイトになるため、空白や改行も含めて削る。
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    guard let data = try? encoder.encode(payload),
+          let json = String(data: data, encoding: .utf8)
+    else {
+      return "{}"
+    }
+    return json
+  }
+
   public var unknownFunctionCount: Int {
     fingerprint.table1Functions.filter {
       !TandemFunctionCatalog.isKnown(table: .one, code: $0.code)
@@ -177,6 +231,14 @@ public struct TandemDeviceSupportReport: Equatable, Sendable {
     }
     lines.append("")
     return lines
+  }
+
+  private static func hexCompact(_ bytes: [UInt8]) -> String {
+    bytes.map { String(format: "%02X", $0) }.joined()
+  }
+
+  private static func compactFunctions(_ functions: [TandemSupportFunction]) -> [[Int]] {
+    functions.sorted { $0.code < $1.code }.map { [Int($0.code), Int($0.version)] }
   }
 
   private static func hexBytes(_ bytes: [UInt8]) -> String {
@@ -274,6 +336,22 @@ public struct TandemDeviceSupportReport: Equatable, Sendable {
     let label: String
     let request: String
     let response: String
+  }
+
+  /// 縮約形の機械可読の形。キー名は通常形と同じで、機能と生応答だけが配列になる。
+  private struct CompactPayload: Encodable {
+    let appVersion: String
+    let capabilityCode: Int
+    let capabilityIdentifierLength: Int
+    let firmwareVersion: String
+    let modelName: String
+    let protocolFirstFlag: Int
+    let protocolIdentifier: Int
+    let protocolSecondFlag: Int
+    let table1Functions: [[Int]]
+    let table2Functions: [[Int]]
+    /// 省くときは `nil`。キーごと出さないので、読み手は「無い」と「空」を区別できる。
+    let captures: [[String]]?
   }
 
   private struct Payload: Encodable {

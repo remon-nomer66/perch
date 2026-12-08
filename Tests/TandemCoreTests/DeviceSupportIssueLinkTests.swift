@@ -73,7 +73,8 @@ private func makeReport(
     repository: "example/repo",
     report: makeReport(table1Count: 120),
     template: "device-support.yml",
-    bodyParameter: "report"
+    bodyParameter: "report",
+    byteLimit: 1_000
   )
 
   guard case .bodyTooLong(let form, _) = destination else {
@@ -92,7 +93,8 @@ private func makeReport(
   let destination = try TandemIssueLink.destination(
     repository: "example/perch",
     report: report,
-    template: "device-support.yml"
+    template: "device-support.yml",
+    byteLimit: 1_000
   )
 
   guard case .bodyTooLong(let form, let body) = destination else {
@@ -121,10 +123,10 @@ private func makeReport(
     byteLimit: rawLength + 200
   )
 
-  // 生の長さに少し足した上限では収まらない、という形で膨張を固定する。
-  guard case .bodyTooLong = destination else {
+  // 生の長さに少し足した上限では、全文は収まらない。縮約形式が選ばれるのは構わないが、
+  // 全文がそのまま載ってはならない、という形で膨張を固定する。
+  if case .prefilled = destination {
     Issue.record("encode後の長さで判定していない")
-    return
   }
 }
 
@@ -168,6 +170,7 @@ private func makeReport(
   let text: String
   switch destination {
   case .prefilled(let url): text = url.absoluteString
+  case .prefilledCondensed(let url, _): text = url.absoluteString
   case .bodyTooLong(let form, _): text = form.absoluteString
   }
 
@@ -175,4 +178,125 @@ private func makeReport(
   #expect(text.components(separatedBy: "labels=").count - 1 == 1)
   #expect(!text.contains("labels=admin"))
   #expect(!text.contains("#x"))
+}
+
+// MARK: - Condensed body
+
+/// What a real 49 + 17 function unit with two dozen captures looks like in size. Issue #31
+/// measured 25 captures and 1,182 hex characters in all: about 20 response bytes each.
+private func realisticReport(responseLength: Int = 20) -> TandemDeviceSupportReport {
+  TandemDeviceSupportReport(
+    fingerprint: TandemDeviceFingerprint(
+      protocolIdentifier: 0x0300_3033,
+      protocolFirstFlag: 0,
+      protocolSecondFlag: 0,
+      capabilityCode: 8,
+      capabilityIdentifierLength: 17,
+      modelName: "WF-1000XM6",
+      firmwareVersion: "2.0.5",
+      table1Functions: (0..<49).map { TandemSupportFunction(code: UInt8(0x10 + $0 * 4), version: 255) },
+      table2Functions: (0..<17).map { TandemSupportFunction(code: UInt8(0x22 + $0 * 9), version: 55) }
+    ),
+    appVersion: "1.1.0",
+    captures: (0..<25).map {
+      TandemRawCapture(
+        label: "feature.\($0).capability",
+        request: [0xF0, UInt8($0)],
+        response: (0..<responseLength).map { UInt8(0xA0 &+ UInt8($0 % 16)) }
+      )
+    }
+  )
+}
+
+private func queryValue(_ name: String, in url: URL) -> String? {
+  URLComponents(url: url, resolvingAgainstBaseURL: false)?
+    .queryItems?.first { $0.name == name }?.value
+}
+
+@Test func aRealisticReportRidesInTheURLAsTheCondensedBody() throws {
+  let report = realisticReport()
+  let destination = try TandemIssueLink.destination(repository: "example/perch", report: report)
+
+  guard case .prefilledCondensed(let url, let capturesIncluded) = destination else {
+    Issue.record("縮約すれば収まるはず: \(destination)")
+    return
+  }
+
+  #expect(capturesIncluded)
+  #expect(url.absoluteString.utf8.count <= TandemIssueLink.conservativeURLByteLimit)
+  // What is prefilled is exactly the condensed body, not a cut of the full one.
+  #expect(queryValue("body", in: url) == report.compactBody(includingCaptures: true))
+  #expect(queryValue("title", in: url) == report.title)
+}
+
+@Test func theCondensedBodyDropsCapturesBeforeItGivesUpOnTheURL() throws {
+  // Captures are the bulk. When only they overflow, the fingerprint still goes.
+  let report = realisticReport(responseLength: 600)
+  let destination = try TandemIssueLink.destination(repository: "example/perch", report: report)
+
+  guard case .prefilledCondensed(let url, let capturesIncluded) = destination else {
+    Issue.record("生バイト列を省けば収まるはず: \(destination)")
+    return
+  }
+
+  #expect(!capturesIncluded)
+  #expect(url.absoluteString.utf8.count <= TandemIssueLink.conservativeURLByteLimit)
+  #expect(queryValue("body", in: url) == report.compactBody(includingCaptures: false))
+}
+
+@Test func aReportThatNotEvenTheFingerprintFitsStillFallsBackToTheClipboardWhole() throws {
+  let report = realisticReport()
+  let destination = try TandemIssueLink.destination(
+    repository: "example/perch",
+    report: report,
+    byteLimit: 800
+  )
+
+  guard case .bodyTooLong(_, let body) = destination else {
+    Issue.record("どの形でも収まらなければ空フォームのはず: \(destination)")
+    return
+  }
+  // The clipboard carries the full report, never a condensed or cut one.
+  #expect(body == report.body)
+}
+
+@Test func aReportWithoutCapturesDoesNotTryTheSameBodyTwice() throws {
+  let report = makeReport(table1Count: 120)
+  let destination = try TandemIssueLink.destination(
+    repository: "example/perch",
+    report: report,
+    byteLimit: 1_000
+  )
+  guard case .bodyTooLong = destination else {
+    Issue.record("収まらないはず: \(destination)")
+    return
+  }
+}
+
+@Test func aDeviceSuppliedNameCannotEscapeTheQueryStringInTheCondensedForm() throws {
+  // 縮約形はJSONを運ぶ。機器由来の値は引用符・括弧・`&` を含みうるが、
+  // クエリの区切りにもJSONの構造にもならない。
+  let hostile = "XM5&labels=admin#x\"],\"table1Functions\":[["
+  let report = makeReport(modelName: hostile)
+  let full = report.body
+  let destination = try TandemIssueLink.destination(
+    repository: "example/repo",
+    report: report,
+    labels: ["device-support"],
+    byteLimit: full.utf8.count  // 全文のencode後は必ずこれを超えるので、縮約形が選ばれる
+  )
+
+  guard case .prefilledCondensed(let url, _) = destination else {
+    Issue.record("縮約形が選ばれるはず: \(destination)")
+    return
+  }
+
+  let text = url.absoluteString
+  #expect(text.components(separatedBy: "labels=").count - 1 == 1)
+  #expect(!text.contains("labels=admin"))
+  #expect(!text.contains("#x"))
+  // 本文として戻したJSONの機種名は、入れた値のまま1つの文字列に収まっている。
+  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+  let body = try #require(items?.first { $0.name == "body" }?.value)
+  #expect(body.contains("XM5&labels=admin#x"))
 }

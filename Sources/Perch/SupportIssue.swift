@@ -15,26 +15,43 @@ enum SupportIssue {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "開発ビルド"
   }
 
-  /// Opens the issue for a report already built. Returns true when the body was too long
-  /// for the URL and was placed on the clipboard instead (so the caller can tell the user
-  /// to paste it); false when the whole issue opened pre-filled.
+  /// What opening the issue did, so the window can say what the user still has to do.
+  enum Outcome: Equatable {
+    /// Title and the full body were prefilled.
+    case prefilled
+    /// Title and the condensed body were prefilled. With `capturesIncluded` false the raw
+    /// responses did not fit the URL; the full report is on the clipboard for a comment.
+    case prefilledCondensed(capturesIncluded: Bool)
+    /// Not even the condensed form fit: an empty form opened, the full body is on the
+    /// clipboard.
+    case bodyOnClipboard
+    /// The URL could not be built; nothing opened.
+    case failed
+  }
+
+  /// Opens the issue for a report already built.
   ///
-  /// The title always fits, so it pre-fills for a signed-in user either way. Only a long
-  /// body — a report carrying raw captures — cannot ride in the URL, and then the copy
-  /// buttons are the way in.
+  /// A URL carries roughly 6 KB, which the full report (names, tables, pretty JSON) never
+  /// fits. `TandemIssueLink` therefore tries the full body, then a condensed one with the
+  /// same values, then the condensed one without the raw captures; only past that does
+  /// the body go to the clipboard. Nothing is ever cut silently.
   @MainActor @discardableResult
-  static func open(report: TandemDeviceSupportReport, repository: String = repository) -> Bool {
+  static func open(report: TandemDeviceSupportReport, repository: String = repository) -> Outcome {
     guard let destination = try? TandemIssueLink.destination(repository: repository, report: report)
-    else { return false }
+    else { return .failed }
 
     switch destination {
     case .prefilled(let url):
       NSWorkspace.shared.open(url)
-      return false
+      return .prefilled
+    case .prefilledCondensed(let url, let capturesIncluded):
+      if !capturesIncluded { copyToPasteboard(report.body) }
+      NSWorkspace.shared.open(url)
+      return .prefilledCondensed(capturesIncluded: capturesIncluded)
     case .bodyTooLong(let form, let body):
       copyToPasteboard(body)
       NSWorkspace.shared.open(form)
-      return true
+      return .bodyOnClipboard
     }
   }
 
@@ -67,7 +84,7 @@ struct SupportIssueSection: View {
   @State private var heardGestures: [String] = []
   @State private var report: TandemDeviceSupportReport?
   @State private var copied: Field?
-  @State private var bodyOnClipboard = false
+  @State private var outcome: SupportIssue.Outcome?
 
   private enum Field { case title, description }
 
@@ -231,31 +248,65 @@ struct SupportIssueSection: View {
 
       HStack(spacing: 12) {
         Button {
-          bodyOnClipboard = SupportIssue.open(report: report)
+          outcome = SupportIssue.open(report: report)
         } label: {
           Label(L("GitHub で issue を開く", "Open issue on GitHub"), systemImage: "arrow.up.forward.square")
         }
         Button(L("読み直す", "Re-read")) {
           self.report = nil
           copied = nil
-          bodyOnClipboard = false
+          outcome = nil
         }
         .buttonStyle(.link)
       }
 
-      Text(
-        L(
-          "ログイン済みなら「開く」でタイトルは自動入力されます。解析が長いと説明は URL に載らないため、"
-            + "その場合は説明を［コピー］して貼り付けてください。",
-          "When signed in, “Open” pre-fills the title. A long analysis will not fit in the "
-            + "URL, so copy the description and paste it instead."
-        )
-          + (bodyOnClipboard
-            ? L("（説明はクリップボードにコピー済みです）", " (the description is already on the clipboard)")
-            : "")
+      Text(footnote)
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+    }
+  }
+
+  /// Before opening: what the button does. After: what happened and what is left to do.
+  private var footnote: String {
+    switch outcome {
+    case nil:
+      return L(
+        "「開く」で、題名と本文を入力した issue をブラウザで開きます。送信する前に内容を確認できます。",
+        "“Open” opens an issue in the browser with the title and body filled in. "
+          + "You can review it before submitting."
       )
-      .font(.system(size: 11))
-      .foregroundStyle(.secondary)
+    case .prefilled:
+      return L(
+        "題名と本文を入力して開きました。内容を確認して送信してください。",
+        "Opened with the title and body filled in. Review and submit."
+      )
+    case .prefilledCondensed(true):
+      return L(
+        "題名と本文を入力して開きました。URL に収めるため縮約した形で、値は省いていません。"
+          + "内容を確認して送信してください。",
+        "Opened with the title and body filled in, condensed to fit the URL; no values were "
+          + "left out. Review and submit."
+      )
+    case .prefilledCondensed(false):
+      return L(
+        "題名と本文を入力して開きました。生の応答は URL に収まらず省いています。"
+          + "全文をクリップボードにコピーしたので、送信後にコメントとして貼り付けてください。",
+        "Opened with the title and body filled in. The raw responses did not fit the URL and "
+          + "were left out; the full report is on the clipboard, so paste it as a comment "
+          + "after submitting."
+      )
+    case .bodyOnClipboard:
+      return L(
+        "本文が長く URL に収まらないため、クリップボードにコピーしました。"
+          + "開いたページの本文欄に貼り付けてください。",
+        "The body is too long for the URL, so it is on the clipboard. "
+          + "Paste it into the body of the page that opened."
+      )
+    case .failed:
+      return L(
+        "issue を開けませんでした。上の［コピー］で内容を取り出して、手で貼り付けてください。",
+        "Could not open the issue. Copy the content above and paste it by hand."
+      )
     }
   }
 

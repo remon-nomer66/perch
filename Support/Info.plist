@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1.0</string>
+	<string>1.1.1</string>
 	<key>CFBundleVersion</key>
-	<string>212</string>
+	<string>213</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
@@ -30,12 +30,12 @@
 	<string>Perch communicates with music apps to show and control playback, and with browsers to switch sound settings automatically for the site you are watching.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Perch captures the system audio to render it as spatial audio in your headphones.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Perch uses Bluetooth to read the status of your connected headphones and change their settings.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Perch uses the camera to follow your head so the spatial sound field stays fixed in the room. Images never leave your Mac.</string>
 	<key>NSCameraUseContinuityCameraDeviceType</key>
 	<true/>
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Perch uses Bluetooth to read the status of your connected headphones and change their settings.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

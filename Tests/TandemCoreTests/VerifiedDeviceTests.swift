@@ -590,3 +590,203 @@ private func fingerprint(equalizerVersion: UInt8) -> TandemDeviceFingerprint {
         table2Functions: original.table2Functions
     )
 }
+
+// MARK: - WF-1000XM6 firmware 2.0.5
+
+/// The inventory this unit declared on 2026-12-08 (issue #31), code and version as reported.
+private func declaredWF1000XM6Firmware205() -> TandemDeviceFingerprint {
+    let table1: [(UInt8, UInt8)] = [
+        (0x10, 255), (0x11, 255), (0x12, 255), (0x13, 255), (0x14, 255), (0x15, 255),
+        (0x16, 255), (0x17, 255), (0x19, 255), (0x23, 255), (0x25, 56), (0x27, 255),
+        (0x29, 255), (0x2A, 255), (0x2B, 54), (0x34, 65), (0x40, 48), (0x42, 60),
+        (0x44, 255), (0x56, 255), (0x57, 19), (0x6D, 11), (0x71, 2), (0x90, 255),
+        (0x92, 255), (0x94, 255), (0xA1, 20), (0xB0, 68), (0xB2, 69), (0xB6, 31),
+        (0xB7, 23), (0xB8, 33), (0xC1, 255), (0xC2, 255), (0xD1, 61), (0xD2, 34),
+        (0xD4, 59), (0xE2, 29), (0xE6, 14), (0xE7, 28), (0xEB, 16), (0xF1, 58),
+        (0xF3, 40), (0xF4, 37), (0xF6, 53), (0xF9, 67), (0xFC, 13), (0xFD, 45), (0xFF, 47),
+    ]
+    let table2: [(UInt8, UInt8)] = [
+        (0x22, 55), (0x31, 255), (0x33, 5), (0x34, 255), (0x42, 63), (0x53, 255),
+        (0x54, 255), (0x60, 255), (0x61, 255), (0x63, 255), (0xF1, 255), (0xF2, 255),
+        (0xF5, 39), (0xF6, 52), (0xF8, 50), (0xF9, 51), (0xFD, 255),
+    ]
+    return TandemDeviceFingerprint(
+        protocolIdentifier: 0x0300_3033,
+        protocolFirstFlag: 0,
+        protocolSecondFlag: 0,
+        capabilityCode: 8,
+        capabilityIdentifierLength: 17,
+        modelName: "WF-1000XM6",
+        firmwareVersion: "2.0.5",
+        table1Functions: table1.map { TandemSupportFunction(code: $0, version: $1) },
+        table2Functions: table2.map { TandemSupportFunction(code: $0, version: $1) }
+    )
+}
+
+@Test func verifiedWF1000XM6Firmware205FingerprintIsAccepted() throws {
+    let fingerprint = declaredWF1000XM6Firmware205()
+    #expect(fingerprint.table1Functions.count == 49)
+    #expect(fingerprint.table2Functions.count == 17)
+
+    let profile = try TandemVerifiedDeviceRegistry.verifiedProfile(for: fingerprint)
+    #expect(profile.id == "wf-1000xm6-fw-2.0.5-rfcomm-v2")
+}
+
+// MARK: - Why a device stays read-only
+
+/// The declared 2.0.5 inventory on a protocol revision nobody has seen.
+private func declaredWithUnseenProtocol() -> TandemDeviceFingerprint {
+    let known = declaredWF1000XM6Firmware205()
+    return TandemDeviceFingerprint(
+        protocolIdentifier: 0x0300_3034,
+        protocolFirstFlag: known.protocolFirstFlag,
+        protocolSecondFlag: known.protocolSecondFlag,
+        capabilityCode: known.capabilityCode,
+        capabilityIdentifierLength: known.capabilityIdentifierLength,
+        modelName: known.modelName,
+        firmwareVersion: "2.1.0",
+        table1Functions: known.table1Functions,
+        table2Functions: known.table2Functions
+    )
+}
+
+@Test func readOnlyReasonNamesTheGateThatRefusedNotTheFirstRejection() {
+    let fingerprint = declaredWithUnseenProtocol()
+    let rejection = TandemDeviceVerificationFailure.unverifiedFirmware(
+        model: "WF-1000XM6", firmware: "2.1.0"
+    )
+
+    // Not permitted to write, and the reason is the transport gate's, because the first
+    // rejection (an unverified firmware) is not what kept the unit read-only.
+    #expect(
+        !TandemVerifiedDeviceRegistry.permitsUnverifiedWrites(for: fingerprint, rejectedWith: rejection)
+    )
+    #expect(
+        TandemVerifiedDeviceRegistry.writeRefusal(for: fingerprint, rejectedWith: rejection)
+            == .protocolMismatch(actual: 0x0300_3034)
+    )
+}
+
+@Test func readOnlyReasonIsNilWhenTheCaveatedPathMayWrite() {
+    // 1.6.0 on the verified protocol: unverified firmware, but the gate lets it through.
+    let original = verifiedWF1000XM6Fingerprint()
+    let fingerprint = TandemDeviceFingerprint(
+        protocolIdentifier: original.protocolIdentifier,
+        protocolFirstFlag: original.protocolFirstFlag,
+        protocolSecondFlag: original.protocolSecondFlag,
+        capabilityCode: original.capabilityCode,
+        capabilityIdentifierLength: original.capabilityIdentifierLength,
+        modelName: original.modelName,
+        firmwareVersion: "1.6.0",
+        table1Functions: original.table1Functions,
+        table2Functions: original.table2Functions
+    )
+    #expect(
+        TandemVerifiedDeviceRegistry.writeRefusal(
+            for: fingerprint,
+            rejectedWith: .unverifiedFirmware(model: "WF-1000XM6", firmware: "1.6.0")
+        ) == nil
+    )
+}
+
+@Test func structuralRefusalIsItsOwnReason() {
+    let reason = TandemDeviceVerificationFailure.functionCountMismatch(table: 1, expected: 49, actual: 3)
+    #expect(
+        TandemVerifiedDeviceRegistry.writeRefusal(
+            for: verifiedWF1000XM6Fingerprint(), rejectedWith: reason
+        ) == reason
+    )
+}
+
+@Test func diagnosticNamesCarryProtocolShapeButNeverModelOrFirmware() {
+    let cases: [(TandemDeviceVerificationFailure, String)] = [
+        (.protocolMismatch(actual: 0x0300_3033), "protocolMismatch(0x03003033)"),
+        (.protocolFlagsMismatch(first: 1, second: 2), "protocolFlagsMismatch(0x01, 0x02)"),
+        (.capabilityMismatch(code: 8, identifierLength: 17), "capabilityMismatch(code 8, length 17)"),
+        (.functionCountMismatch(table: 2, expected: 16, actual: 3), "functionCountMismatch(table 2, expected 16, actual 3)"),
+        (.missingRequiredFunction(table: 1, alternatives: [0xE4, 0xEB]), "missingRequiredFunction(table 1, 0xE4/0xEB)"),
+        (.duplicateSupportFunction(table: 1, code: 0x57), "duplicateSupportFunction(table 1, 0x57)"),
+        (.unverifiedFunctionVersion(code: 0x57, expected: 19, actual: 20), "unverifiedFunctionVersion(0x57, expected 19, actual 20)"),
+        (.noRecognizedControllableFunction, "noRecognizedControllableFunction"),
+        // The model and firmware are identifying strings; only the case is named.
+        (.unverifiedModel("SECRET-MODEL"), "unverifiedModel"),
+        (.unverifiedFirmware(model: "SECRET-MODEL", firmware: "9.9.9"), "unverifiedFirmware"),
+    ]
+    for (failure, expected) in cases {
+        #expect(failure.diagnosticName == expected)
+    }
+}
+
+private func unknownModel(protocolIdentifier: UInt32, capabilityCode: UInt8) -> TandemDeviceFingerprint {
+    let known = declaredWF1000XM6Firmware205()
+    return TandemDeviceFingerprint(
+        protocolIdentifier: protocolIdentifier,
+        protocolFirstFlag: 0,
+        protocolSecondFlag: 0,
+        capabilityCode: capabilityCode,
+        capabilityIdentifierLength: 17,
+        modelName: "WH-UNKNOWN",
+        firmwareVersion: "9.9.9",
+        table1Functions: known.table1Functions,
+        table2Functions: known.table2Functions
+    )
+}
+
+@Test func readOnlyReasonNamesTheCapabilityWhenTheProtocolIsKnown() {
+    // The protocol matches a verified profile; only the capability differs. The reason must
+    // say so rather than echo the last profile's "different protocol".
+    let rejection = TandemDeviceVerificationFailure.unverifiedModel("WH-UNKNOWN")
+    for protocolIdentifier: UInt32 in [0x0300_3002, 0x0300_3032, 0x0300_3033] {
+        let fingerprint = unknownModel(protocolIdentifier: protocolIdentifier, capabilityCode: 9)
+        #expect(
+            TandemVerifiedDeviceRegistry.writeRefusal(for: fingerprint, rejectedWith: rejection)
+                == .capabilityMismatch(code: 9, identifierLength: 17)
+        )
+    }
+}
+
+@Test func aProtocolNoProfileSpeaksIsReportedAsTheProtocol() {
+    let fingerprint = unknownModel(protocolIdentifier: 0x0300_3099, capabilityCode: 8)
+    #expect(
+        TandemVerifiedDeviceRegistry.writeRefusal(
+            for: fingerprint, rejectedWith: .unverifiedModel("WH-UNKNOWN")
+        ) == .protocolMismatch(actual: 0x0300_3099)
+    )
+}
+
+@Test func anUnseenFirmwareOnTheVerifiedNewProtocolMayBeWrittenBehindTheCaveat() {
+    // Intended: the gate recognises a transport, not a model. Pinned so that widening or
+    // narrowing it is a decision, not a side effect of adding a profile.
+    let fingerprint = unknownModel(protocolIdentifier: 0x0300_3033, capabilityCode: 8)
+    let rejection = TandemDeviceVerificationFailure.unverifiedModel("WH-UNKNOWN")
+    #expect(TandemVerifiedDeviceRegistry.permitsUnverifiedWrites(for: fingerprint, rejectedWith: rejection))
+    #expect(TandemVerifiedDeviceRegistry.writeRefusal(for: fingerprint, rejectedWith: rejection) == nil)
+}
+
+@Test func writeRefusalIsNilExactlyWhenWritesArePermitted() {
+    // `writeRefusal` is display only; this pins that it can never disagree with the decision.
+    let fingerprints = [
+        verifiedWF1000XM6Fingerprint(),
+        declaredWF1000XM6Firmware205(),
+        declaredWithUnseenProtocol(),
+        unknownModel(protocolIdentifier: 0x0300_3033, capabilityCode: 8),
+        unknownModel(protocolIdentifier: 0x0300_3032, capabilityCode: 9),
+        unknownModel(protocolIdentifier: 0x0100_0000, capabilityCode: 8),
+    ]
+    let reasons: [TandemDeviceVerificationFailure] = [
+        .unverifiedModel("X"),
+        .unverifiedFirmware(model: "X", firmware: "1.0.0"),
+        .protocolMismatch(actual: 1),
+        .functionCountMismatch(table: 1, expected: 49, actual: 3),
+        .noRecognizedControllableFunction,
+    ]
+    for fingerprint in fingerprints {
+        for reason in reasons {
+            let permitted = TandemVerifiedDeviceRegistry.permitsUnverifiedWrites(
+                for: fingerprint, rejectedWith: reason
+            )
+            let refusal = TandemVerifiedDeviceRegistry.writeRefusal(for: fingerprint, rejectedWith: reason)
+            #expect((refusal == nil) == permitted)
+        }
+    }
+}

@@ -10,10 +10,42 @@ permissions:
 
 jobs:
   validate:
-    if: contains(github.event.issue.labels.*.name, 'device-support')
+    # アプリは空のフォームを開くため、申請者はラベルを付けられない(付与には権限が要る)。
+    # ラベルだけを条件にすると、アプリから出した申請は一度も処理されない。題名の接頭辞
+    # `[device] ` はアプリが付ける。接頭辞は第三者が書ける値だが、`if` は式として評価され、
+    # シェルには渡らない。誰でも起こせる点はIssueテンプレート経由と変わらない。
+    if: >-
+      contains(github.event.issue.labels.*.name, 'device-support')
+      || startsWith(github.event.issue.title, '[device] ')
     runs-on: ubuntu-latest
+    # 暴走した実行を打ち切る。通常は十数秒で終わる。
+    timeout-minutes: 5
+    # Issueごとに1つだけ動かし、連続した編集では古い実行を止める。グループ名は番号
+    # だけから作り、第三者が書ける題名や本文は使わない。
+    concurrency:
+      group: device-support-triage-${{ github.event.issue.number }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
+
+      - name: ラベルを用意して付ける
+        # 付与の失敗で受付そのものを止めない。失敗は警告として残る。
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          # ラベルが無いリポジトリでは、Issueテンプレートの `labels:` も下の付与も黙って
+          # 無視される。先に作る。既にあれば作成は失敗するので無視し、付与の失敗だけを
+          # 表に出す。
+          gh label create device-support --repo "$REPO" --color 0E8A16 \
+            --description "機器の対応申請" 2>/dev/null || true
+          gh label create needs-verification --repo "$REPO" --color FBCA04 \
+            --description "実機での書き込み確認待ち" 2>/dev/null || true
+          gh label create needs-report --repo "$REPO" --color D93F0B \
+            --description "機械可読の報告を読み取れていない" 2>/dev/null || true
+          gh issue edit "$ISSUE" --repo "$REPO" --add-label device-support,needs-verification
 
       - name: 機械可読ブロックを取り出して検査する
         id: extract
@@ -58,7 +90,7 @@ jobs:
           print("機能が申告されていることと、実際に操作できることは別です。"
                 "書き込みの対応は実機で読み戻して確かめてから入ります。")
           PY
-          gh issue comment "$ISSUE" --repo "$REPO" --body-file comment.md
+          sh tools/upsert-issue-comment.sh "$REPO" "$ISSUE" comment.md
           gh issue edit "$ISSUE" --repo "$REPO" --remove-label "needs-report" || true
 
       - name: 読み取れなかったことを伝える
@@ -77,9 +109,9 @@ jobs:
             cat problems.txt
             echo '````'
             echo
-            echo "アプリの「対応を申請」から開き直すと、正しい内容が入力されます。"
+            echo "アプリの設定にある「機器の診断」から開き直すと、正しい内容が入力されます。"
             echo "本文が長くURLに収まらなかった場合は、アプリがクリップボードへ渡した"
             echo "内容をそのまま貼り付けてください。"
           } > comment.md
-          gh issue comment "$ISSUE" --repo "$REPO" --body-file comment.md
+          sh tools/upsert-issue-comment.sh "$REPO" "$ISSUE" comment.md
           gh issue edit "$ISSUE" --repo "$REPO" --add-label "needs-report" || true

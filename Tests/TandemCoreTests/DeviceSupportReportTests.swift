@@ -197,3 +197,103 @@ private func extractFencedJSON(from body: String) -> String? {
   #expect((parsed["table1Functions"] as? [[String: Any]])?.count == 2)
   #expect((parsed["table2Functions"] as? [[String: Any]])?.count == 1)
 }
+
+// MARK: - Compact body (the form that rides in a URL)
+
+private func compactReport(
+  modelName: String = "WF-1000XM6",
+  captures: [TandemRawCapture] = [
+    TandemRawCapture(label: "eq.capability", request: [0x50, 0x04, 0x0B], response: [0x51, 0x04, 0x0A, 0x0D]),
+    TandemRawCapture(label: "nc.parameter", request: [0x66, 0x19], response: [0x67, 0x19, 0x01]),
+  ]
+) -> TandemDeviceSupportReport {
+  TandemDeviceSupportReport(
+    fingerprint: TandemDeviceFingerprint(
+      protocolIdentifier: 0x0300_3033,
+      protocolFirstFlag: 0,
+      protocolSecondFlag: 0,
+      capabilityCode: 8,
+      capabilityIdentifierLength: 17,
+      modelName: modelName,
+      firmwareVersion: "2.0.5",
+      table1Functions: [
+        TandemSupportFunction(code: 0x57, version: 19),
+        TandemSupportFunction(code: 0x10, version: 255),
+      ],
+      table2Functions: [TandemSupportFunction(code: 0x33, version: 5)]
+    ),
+    appVersion: "1.1.0",
+    captures: captures
+  )
+}
+
+/// Reads the fenced JSON the way the triage tool does: the first line that opens a
+/// `json` fence, up to the first line that is exactly the same fence.
+private func fencedJSON(in body: String) throws -> [String: Any] {
+  let lines = body.components(separatedBy: "\n")
+  let opening = try #require(lines.firstIndex { $0.hasPrefix("```") && $0.hasSuffix("json") })
+  let fence = String(lines[opening].dropLast("json".count))
+  let closing = try #require(lines[(opening + 1)...].firstIndex { $0 == fence })
+  let text = lines[(opening + 1)..<closing].joined(separator: "\n")
+  let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
+  return try #require(object as? [String: Any])
+}
+
+@Test func theCompactBodyCarriesTheFingerprintAndRawCapturesAsDenseJSON() throws {
+  let json = try fencedJSON(in: compactReport().compactBody(includingCaptures: true))
+
+  #expect(json["modelName"] as? String == "WF-1000XM6")
+  #expect(json["firmwareVersion"] as? String == "2.0.5")
+  #expect(json["protocolIdentifier"] as? Int == 0x0300_3033)
+  #expect(json["capabilityCode"] as? Int == 8)
+  #expect(json["capabilityIdentifierLength"] as? Int == 17)
+  #expect(json["appVersion"] as? String == "1.1.0")
+  // Sorted by code, as the full report is, so one device always yields one body.
+  #expect(json["table1Functions"] as? [[Int]] == [[0x10, 255], [0x57, 19]])
+  #expect(json["table2Functions"] as? [[Int]] == [[0x33, 5]])
+  // Label, request and response as unspaced hex; no separator to parse.
+  #expect(
+    json["captures"] as? [[String]] == [
+      ["eq.capability", "50040B", "51040A0D"],
+      ["nc.parameter", "6619", "671901"],
+    ]
+  )
+}
+
+@Test func theCompactBodyCanDropCapturesWithoutLosingTheFingerprint() throws {
+  let json = try fencedJSON(in: compactReport().compactBody(includingCaptures: false))
+
+  #expect(json["captures"] == nil)
+  #expect(json["table1Functions"] as? [[Int]] == [[0x10, 255], [0x57, 19]])
+}
+
+@Test func theCompactBodyHoldsNoFunctionNamesAndNoTables() {
+  // Names are what make the full report large, and they derive from the code alone.
+  let body = compactReport().compactBody(includingCaptures: true)
+  #expect(!body.contains("PRESET_EQ_AND_ERRORCODE"))
+  #expect(!body.contains("| code |"))
+}
+
+@Test func theCompactBodyIsTheSameForTheSameDevice() {
+  #expect(
+    compactReport().compactBody(includingCaptures: true)
+      == compactReport().compactBody(includingCaptures: true)
+  )
+}
+
+@Test func aDeviceNameWithBackticksCannotCloseTheCompactFence() throws {
+  let hostile = "WF```json\n```[x](y) @maintainer"
+  let json = try fencedJSON(in: compactReport(modelName: hostile).compactBody(includingCaptures: true))
+
+  // The name survives intact inside the JSON, and the block is still found whole.
+  #expect(json["modelName"] as? String == hostile)
+  #expect(json["table1Functions"] as? [[Int]] == [[0x10, 255], [0x57, 19]])
+}
+
+@Test func theTitleStartsWithThePrefixTheTriageWorkflowKeysOn() {
+  // .github/workflows/device-support-triage.yml runs for titles starting with "[device] ",
+  // because an applicant opening the form from the app cannot attach a label. Changing the
+  // prefix here without changing the workflow silently stops every report being read.
+  #expect(compactReport().title.hasPrefix("[device] "))
+  #expect(compactReport(modelName: "```\n|@x").title.hasPrefix("[device] "))
+}

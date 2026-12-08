@@ -7,6 +7,12 @@
 
     python3 tools/extract-device-report.py < body.md
 
+本文は2つの形のどちらでもよい。アプリは本文が URL に載れば通常形、載らなければ縮約形を
+使う。縮約形は機能を `[code, version]`、生の応答を `[label, request, response]`
+(request/response は空白なしの16進)の配列で持ち、名前は載せない。ここで通常形と同じ形へ
+展開し、名前は tools/protocol-source/functiontypes.json から補う。以降の処理はどちらの形
+から来たかを知らなくてよい。
+
 本文の書式に依存しすぎないよう、取り出しは次の規則だけに頼る。
 
 - 開きは、バッククォートの連続に `json` が続く行
@@ -20,6 +26,7 @@
 from __future__ import annotations
 
 import json
+import pathlib
 import re
 import sys
 
@@ -57,6 +64,88 @@ REQUIRED = {
     "table1Functions": list,
     "table2Functions": list,
 }
+
+
+CATALOG_PATH = pathlib.Path(__file__).resolve().parent / "protocol-source" / "functiontypes.json"
+
+# 機能の配列がどちらのテーブルの名前で引かれるか。同じコードがテーブルごとに別の機能を指す。
+CATALOG_TABLES = {"table1Functions": "NO_1", "table2Functions": "NO_2"}
+
+HEX_BYTES = re.compile(r"^(?:[0-9A-Fa-f]{2})*$")
+
+
+def is_byte(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 255
+
+
+def spaced(hex_bytes: str) -> str:
+    return " ".join(hex_bytes[i:i + 2].upper() for i in range(0, len(hex_bytes), 2))
+
+
+def expand_compact(payload: object) -> tuple[object, list[str]]:
+    """縮約形の機能と生応答を、通常形と同じ形へ展開する。
+
+    配列の要素だけを対象にする。通常形のオブジェクトはそのまま通し、後段の validate が
+    従来どおり判定する。名前は入力からは受け取らず、対応表からだけ引く。
+    """
+    if not isinstance(payload, dict):
+        return payload, []
+
+    problems: list[str] = []
+    expanded = dict(payload)
+    catalog: dict | None = None
+
+    for key, table in CATALOG_TABLES.items():
+        entries = payload.get(key)
+        if not isinstance(entries, list):
+            continue
+        out: list[object] = []
+        for position, entry in enumerate(entries):
+            if not isinstance(entry, list):
+                out.append(entry)
+                continue
+            where = f"{key}[{position}]"
+            if len(entry) != 2:
+                problems.append(f"{where} が [code, version] の2要素ではない")
+                continue
+            code, version = entry
+            if not is_byte(code):
+                problems.append(f"{where}.code が1バイトに収まらない")
+            if not isinstance(version, int) or isinstance(version, bool):
+                problems.append(f"{where}.version が数値ではない")
+            if not is_byte(code) or not isinstance(version, int) or isinstance(version, bool):
+                continue
+            if catalog is None:
+                try:
+                    catalog = json.loads(CATALOG_PATH.read_text())
+                except (OSError, ValueError):
+                    problems.append("機能名の対応表を読めない")
+                    return expanded, problems
+            out.append({"code": code, "name": catalog[table].get(str(code)), "version": version})
+        expanded[key] = out
+
+    captures = payload.get("captures")
+    if isinstance(captures, list):
+        out = []
+        for position, entry in enumerate(captures):
+            if not isinstance(entry, list):
+                out.append(entry)
+                continue
+            where = f"captures[{position}]"
+            if len(entry) != 3 or not all(isinstance(item, str) for item in entry):
+                problems.append(f"{where} が [label, request, response] の文字列3つではない")
+                continue
+            label, request, response = entry
+            if CONTROL_CHARACTERS.search(label) or len(label) > MAXIMUM_TEXT_LENGTH:
+                problems.append(f"{where}.label が不正(制御文字、または長すぎる)")
+                continue
+            if not HEX_BYTES.match(request) or not HEX_BYTES.match(response):
+                problems.append(f"{where} の request/response が16進のバイト列ではない")
+                continue
+            out.append({"label": label, "request": spaced(request), "response": spaced(response)})
+        expanded["captures"] = out
+
+    return expanded, problems
 
 
 def extract(body: str) -> str | None:
@@ -142,7 +231,8 @@ def main() -> int:
         print(f"機械可読ブロックがJSONとして読めない: {error}", file=sys.stderr)
         return 1
 
-    problems = validate(payload)
+    payload, problems = expand_compact(payload)
+    problems += validate(payload)
     if problems:
         for problem in problems:
             print(f"- {problem}", file=sys.stderr)
