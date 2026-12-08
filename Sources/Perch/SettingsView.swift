@@ -177,9 +177,13 @@ private struct GeneralTab: View {
   @ObservedObject var bose: BoseDeviceController
   let service: SessionService
 
+  @State private var diagnosticsExpanded = false
+
   private var controls: DeviceControls {
     DeviceControls(panel: model.panel, bosePanel: bose.panelModel)
   }
+
+  private var isReadOnly: Bool { model.panel.summary.readOnlyReason != nil }
 
   var body: some View {
     Form {
@@ -191,6 +195,35 @@ private struct GeneralTab: View {
         if controls.drawsSonyPages, let caveat = model.panel.summary.caveat {
           Label(caveat, systemImage: "exclamationmark.triangle")
             .foregroundStyle(.secondary)
+          if let reason = model.panel.summary.readOnlyReason {
+            Text(L("原因: ", "Reason: ") + reason)
+              .font(.footnote.monospaced())
+              .foregroundStyle(.secondary)
+              .textSelection(.enabled)
+          }
+        }
+      }
+
+      // Right under the status: a model nobody has verified is exactly when this is
+      // wanted, so it is not left at the bottom of the page.
+      if controls.drawsSonyPages {
+        Section {
+          DisclosureGroup(L("機器の診断", "Device Diagnostics"), isExpanded: $diagnosticsExpanded) {
+            SupportIssueSection(
+              gather: {
+                let session = await service.session
+                guard let fingerprint = await session.deviceFingerprint else { return nil }
+                let captures = await session.supportCaptures()
+                return (fingerprint, captures)
+              },
+              gestureSnapshot: { await service.session.gestureCaptures() }
+            )
+          }
+        }
+        // shortcut: opens again whenever the section is re-inserted (reconnect, tab switch)
+        // even if closed by hand; keep the flag in AppModel if that proves annoying.
+        .onChange(of: isReadOnly, initial: true) { _, readOnly in
+          if readOnly { diagnosticsExpanded = true }
         }
       }
 
@@ -206,22 +239,6 @@ private struct GeneralTab: View {
       SpatialSettingsSection(
         controller: model.spatial, headTracking: model.headTracking, outputRoute: model.outputRoute
       )
-
-      if controls.drawsSonyPages {
-        Section {
-          DisclosureGroup(L("機器の診断", "Device Diagnostics")) {
-            SupportIssueSection(
-              gather: {
-                let session = await service.session
-                guard let fingerprint = await session.deviceFingerprint else { return nil }
-                let captures = await session.supportCaptures()
-                return (fingerprint, captures)
-              },
-              gestureSnapshot: { await service.session.gestureCaptures() }
-            )
-          }
-        }
-      }
     }
     .formStyle(.grouped)
   }

@@ -499,6 +499,12 @@ public actor SessionCoordinator {
       unverifiedWritesPermitted = TandemVerifiedDeviceRegistry.permitsUnverifiedWrites(
         for: rejectedFingerprint, rejectedWith: reason
       )
+      SessionLog.verificationRejected(
+        reason: reason,
+        writeRefusal: TandemVerifiedDeviceRegistry.writeRefusal(
+          for: rejectedFingerprint, rejectedWith: reason
+        )
+      )
       transition(.verificationRejected)
     }
     // Reads follow from what the device declared, so they run whether or not it is

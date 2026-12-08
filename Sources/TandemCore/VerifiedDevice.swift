@@ -115,6 +115,38 @@ public enum TandemDeviceVerificationFailure: Error, Equatable, CustomStringConve
             return "このアプリが型付きで制御できるfunction codeがありません"
         }
     }
+
+    /// A language-neutral name for logs and for the screen: which check failed and the
+    /// protocol-level values it saw. Model and firmware are identifying strings, so the
+    /// two cases that carry them are named by case alone.
+    public var diagnosticName: String {
+        switch self {
+        case .unverifiedModel:
+            return "unverifiedModel"
+        case .unverifiedFirmware:
+            return "unverifiedFirmware"
+        case .protocolMismatch(let actual):
+            return String(format: "protocolMismatch(0x%08X)", actual)
+        case .protocolFlagsMismatch(let first, let second):
+            return String(format: "protocolFlagsMismatch(0x%02X, 0x%02X)", first, second)
+        case .capabilityMismatch(let code, let identifierLength):
+            return "capabilityMismatch(code \(code), length \(identifierLength))"
+        case .functionCountMismatch(let table, let expected, let actual):
+            return "functionCountMismatch(table \(table), expected \(expected), actual \(actual))"
+        case .missingRequiredFunction(let table, let alternatives):
+            let values = alternatives.map { String(format: "0x%02X", $0) }.joined(separator: "/")
+            return "missingRequiredFunction(table \(table), \(values))"
+        case .duplicateSupportFunction(let table, let code):
+            return String(format: "duplicateSupportFunction(table %d, 0x%02X)", table, code)
+        case .unverifiedFunctionVersion(let code, let expected, let actual):
+            return String(
+                format: "unverifiedFunctionVersion(0x%02X, expected %d, actual %d)",
+                code, expected, actual
+            )
+        case .noRecognizedControllableFunction:
+            return "noRecognizedControllableFunction"
+        }
+    }
 }
 
 public struct TandemExperimentalControlAssessment: Equatable, Sendable {
@@ -122,6 +154,8 @@ public struct TandemExperimentalControlAssessment: Equatable, Sendable {
     public let reason: String
     public let referenceProfileID: String?
     public let recognizedTable1FunctionCodes: [UInt8]
+    /// The check that made the device ineligible, when it is one of the typed failures.
+    public let failure: TandemDeviceVerificationFailure?
 }
 
 public struct TandemVerifiedDeviceProfile: Equatable, Sendable {
@@ -350,9 +384,34 @@ public enum TandemVerifiedDeviceRegistry {
         controlledTable1FunctionVersions: [:]
     )
 
+    /// Verified on 2026-12-08 with a WF-1000XM6 running 2.0.5 (issue #31).
+    ///
+    /// This firmware speaks a newer protocol (`0x03003033`, capability 8) than 1.5.0 and
+    /// declares one more table 2 function; every function this application uses is
+    /// unchanged. Noise control, equalizer, listening mode and speak-to-chat were each
+    /// operated from the application and confirmed on the unit. General Setting
+    /// (sidetone) was not part of that check, so only its presence is required.
+    public static let wf1000xm6Firmware205 = TandemVerifiedDeviceProfile(
+        id: "wf-1000xm6-fw-2.0.5-rfcomm-v2",
+        modelName: "WF-1000XM6",
+        firmwareVersion: "2.0.5",
+        protocolIdentifier: 0x0300_3033,
+        protocolFirstFlag: 0,
+        protocolSecondFlag: 0,
+        capabilityCode: 8,
+        capabilityIdentifierLength: 17,
+        table1FunctionCount: 49,
+        table2FunctionCount: 17,
+        requiredTable1FunctionGroups: wf1000xm6Firmware150.requiredTable1FunctionGroups,
+        requiredTable2FunctionGroups: wf1000xm6Firmware150.requiredTable2FunctionGroups,
+        controlledTable1FunctionVersions: [:]
+    )
+
+    // Order matters to callers that take `profiles.first`: new profiles go last.
     public static let profiles: [TandemVerifiedDeviceProfile] = [
         wf1000xm6Firmware150,
         wh1000xm6Firmware315,
+        wf1000xm6Firmware205,
     ]
 
     public static func containsModel(_ modelName: String) -> Bool {
@@ -408,6 +467,25 @@ public enum TandemVerifiedDeviceRegistry {
         }
     }
 
+    /// Why a device that failed verification stays read-only, or nil when the caveated
+    /// path may write to it.
+    ///
+    /// For an unknown model or firmware the first rejection is not what blocks writing:
+    /// the experimental gate is, so its failure is the reason worth showing. Display only;
+    /// `permitsUnverifiedWrites` stays the sole decision.
+    public static func writeRefusal(
+        for fingerprint: TandemDeviceFingerprint,
+        rejectedWith reason: TandemDeviceVerificationFailure
+    ) -> TandemDeviceVerificationFailure? {
+        guard !permitsUnverifiedWrites(for: fingerprint, rejectedWith: reason) else { return nil }
+        switch reason {
+        case .unverifiedModel, .unverifiedFirmware:
+            return experimentalControlAssessment(for: fingerprint).failure ?? reason
+        default:
+            return reason
+        }
+    }
+
     public static func experimentalReferenceProfile(
         for fingerprint: TandemDeviceFingerprint
     ) throws -> TandemVerifiedDeviceProfile {
@@ -426,21 +504,24 @@ public enum TandemVerifiedDeviceRegistry {
                 isEligible: true,
                 reason: "Tandem通信形式と既知の制御機能を確認しました",
                 referenceProfileID: profile.id,
-                recognizedTable1FunctionCodes: recognized
+                recognizedTable1FunctionCodes: recognized,
+                failure: nil
             )
         } catch let failure as TandemDeviceVerificationFailure {
             return TandemExperimentalControlAssessment(
                 isEligible: false,
                 reason: failure.description,
                 referenceProfileID: nil,
-                recognizedTable1FunctionCodes: recognizedExperimentalFunctions(fingerprint)
+                recognizedTable1FunctionCodes: recognizedExperimentalFunctions(fingerprint),
+                failure: failure
             )
         } catch {
             return TandemExperimentalControlAssessment(
                 isEligible: false,
                 reason: String(describing: error),
                 referenceProfileID: nil,
-                recognizedTable1FunctionCodes: recognizedExperimentalFunctions(fingerprint)
+                recognizedTable1FunctionCodes: recognizedExperimentalFunctions(fingerprint),
+                failure: nil
             )
         }
     }
@@ -448,18 +529,21 @@ public enum TandemVerifiedDeviceRegistry {
     private static func experimentalTransportReferenceProfile(
         for fingerprint: TandemDeviceFingerprint
     ) throws -> TandemVerifiedDeviceProfile {
-        var lastFailure: TandemDeviceVerificationFailure?
+        var failures: [(profile: TandemVerifiedDeviceProfile, failure: TandemDeviceVerificationFailure)] = []
         for profile in profiles {
             do {
                 try profile.validateTransportCompatibility(fingerprint)
                 return profile
             } catch let failure as TandemDeviceVerificationFailure {
-                lastFailure = failure
+                failures.append((profile, failure))
             }
         }
-        throw lastFailure ?? TandemDeviceVerificationFailure.protocolMismatch(
-            actual: fingerprint.protocolIdentifier
-        )
+        // The profile that speaks the same protocol explains the refusal. The others can
+        // only say "different protocol", which would hide a capability or flags mismatch
+        // behind the last profile's answer.
+        let sameProtocol = failures.first { $0.profile.protocolIdentifier == fingerprint.protocolIdentifier }
+        throw sameProtocol?.failure ?? failures.last?.failure
+            ?? TandemDeviceVerificationFailure.protocolMismatch(actual: fingerprint.protocolIdentifier)
     }
 
     private static func validateExperimentalFunctionInventory(

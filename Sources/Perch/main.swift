@@ -359,6 +359,10 @@ final class AppModel: ObservableObject {
     next.summary.modelName = fingerprint?.modelName
     next.summary.firmwareVersion = fingerprint?.firmwareVersion
     next.summary.acceptsWrites = acceptsWrites
+    if let fingerprint, let reason {
+      next.summary.readOnlyReason = TandemVerifiedDeviceRegistry
+        .writeRefusal(for: fingerprint, rejectedWith: reason)?.diagnosticName
+    }
 
     let readings = snap.readings
     next.summary.codec = readings.codec?.description
